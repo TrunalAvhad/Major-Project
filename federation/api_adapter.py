@@ -559,6 +559,25 @@ def main():
                 events.emit("audit", action="federation_round_deleted", round_id=round_id, admin=admin, timestamp=now_iso())
                 print(json.dumps({"success": True, "action_taken": "deleted"}))
 
+        elif action == "verify_participant":
+            job_id = req["job_id"]
+            participant_id = req["participant_id"]
+            round_id = req.get("round_id")
+            job = storage.get_job(job_id)
+            if not job:
+                print(json.dumps({"success": True, "authorized": False, "reason": "Federation job not found."}))
+                return
+            allowed = participation.can_join(storage, job, participant_id) or (participant_id in (job.expected_participants or []))
+            if not allowed:
+                print(json.dumps({"success": True, "authorized": False, "reason": f"Hospital {participant_id} is not authorized for job {job_id}."}))
+                return
+            if round_id:
+                rnd = storage.get_round(round_id)
+                if not rnd or rnd.federation_job_id != job_id:
+                    print(json.dumps({"success": True, "authorized": False, "reason": "Round not found in this federation job."}))
+                    return
+            print(json.dumps({"success": True, "authorized": True}))
+
         else:
             print(json.dumps({"success": False, "error": f"Unknown action: {action}"}))
 

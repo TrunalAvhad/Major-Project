@@ -41,6 +41,7 @@ Per-module documents (each starts with an "At a glance" summary, then the full d
 | 10 Differential privacy | [module10_readme.md](module10_readme.md) |
 | 11 Secure communication (TLS) | [module11_readme.md](module11_readme.md) |
 | 12 Byzantine/malicious update detection | [module12_readme.md](module12_readme.md) |
+| 13 Monitoring & telemetry | [module13_readme.md](module13_readme.md) |
 | 16 Local inference | [module16_readme.md](module16_readme.md) |
 
 Older design documents at the repository root: `architecture.md` (platform and team),
@@ -68,7 +69,7 @@ Where they disagree with the module docs, the module docs and the code are curre
 | 10 | Differential privacy | Completed (API and admin form; see module10_readme.md for limitations) | Opacus DP-SGD with Poisson sampling, per-sample gradient clipping, Gaussian noise addition, BatchMemoryManager for physical batching, RDP accountant over full round history stored in database ledger, pre-training privacy budget checks, GroupNorm model conversion, and single-exchange Flower rounds without BatchNorm calibration |
 | 11 | Secure communication (TLS) | In progress (see module11_readme.md) | Node.js HTTPS server (TLSv1.2+); WSS Socket.io; Flower gRPC over TLS with certificate verification and Rule 1 (no silent downgrade); hospital ML service backend verification with ML_BACKEND_CA and SAN error guidance; development CA generator scripts/make_dev_certs.py |
 | 12 | Byzantine/malicious update detection | Completed (see module12_readme.md) | L2 delta-norm check, L2 ratio check, cosine similarity check against recent global models, sample-count consistency check, all skipped checks explicitly recorded in metrics and shown in UI (updates still accepted to prevent deadlocks; not fail-closed); trainable-weights-only norms; configurable per-job thresholds (m12_max_l2_norm, m12_max_l2_ratio, m12_min_cosine_similarity); `federation/security_hooks.py`, `federation/intake.py` |
-| 13 | Monitoring & telemetry | Partial | Training progress, Module 8 hardware measurements on the hospital screen, live Flower panel. Per-hospital hardware telemetry for the admin is not implemented |
+| 13 | Monitoring & telemetry | Implemented (see [module13_readme.md](module13_readme.md)) | Live per-hospital CPU/RAM/GPU/VRAM/disk telemetry over HTTPS/Socket.io (`TelemetryPublisher` + Module 8 `ResourceMonitor`), SQLite persistent historical telemetry in `federation_metadata.db` (`telemetry_samples`, `telemetry_hardware_inventory`, `telemetry_training_sessions`) stored indefinitely with downsampled charts & filters, and mobile-responsive monitoring views across Admin/Researcher/Hospital roles |
 | 14 | Database, audit, model storage | Partial | MongoDB (users, hospitals, requests, audit, notifications), SQLite for Modules 9, 10, 12, model files on disk. Admin federation actions are not audited |
 | 15 | Model versioning | Partial | Local versions (Module 6) and global model versions/promotion (Module 9). No hospital download of the promoted model, rollback or export |
 | 16 | Local inference | Implemented | Prediction on a new local image with a chosen local model version. Promoted global models cannot be used here yet |

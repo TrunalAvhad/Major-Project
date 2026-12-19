@@ -203,6 +203,8 @@ class FederationStorage:
             ''')
             
             conn.commit()
+            from federation.telemetry_storage import init_telemetry_tables
+            init_telemetry_tables(self.db_path)
 
     def get_job_artifact_dir(self, job_id: str) -> str:
         d = os.path.join(self.artifacts_dir, "jobs", job_id)

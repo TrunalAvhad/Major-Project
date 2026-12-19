@@ -11,9 +11,20 @@ import authService from './authService';
 export const ML_API_URL = import.meta.env.VITE_ML_API_URL || 'http://127.0.0.1:8765/api/ml';
 
 async function request(path, { method = 'GET', body, raw, contentType } = {}) {
+  const isPublicHealth = path === '/health';
   const headers = { Accept: 'application/json' };
   const token = authService.getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const user = authService.getCurrentUser();
+
+  if (!isPublicHealth) {
+    if (!token || !user || user.role !== 'hospital_operator' || !user.hospital_id) {
+      const err = new Error('Hospital operator authentication is required for the local ML service.');
+      err.status = token ? 403 : 401;
+      err.code = 'ML_AUTH_CONTEXT_REQUIRED';
+      throw err;
+    }
+    headers.Authorization = `Bearer ${token}`;
+  }
   let payload;
   if (raw !== undefined) {
     headers['Content-Type'] = contentType || 'application/octet-stream';
@@ -30,11 +41,19 @@ async function request(path, { method = 'GET', body, raw, contentType } = {}) {
     throw new Error(`Local ML service is not reachable at ${ML_API_URL}. Start it with: python -m hospital_client.local_api`);
   }
   if ((res.headers.get('Content-Type') || '').startsWith('image/')) {
-    if (!res.ok) throw new Error(`Request failed (${res.status})`);
+    if (!res.ok) {
+      const err = new Error(`Request failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
     return res.blob();
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 

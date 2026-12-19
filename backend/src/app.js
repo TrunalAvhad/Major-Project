@@ -8,6 +8,7 @@ const adminRoutes = require('./authentication/routes/adminRoutes');
 const trainingRequestRoutes = require('./routes/trainingRequestRoutes');
 const federationRoutes = require('./routes/federationRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const telemetryRoutes = require('./routes/telemetryRoutes');
 
 const app = express();
 
@@ -21,6 +22,7 @@ app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/training-requests', trainingRequestRoutes);
 app.use('/api/v1/federation', federationRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
+app.use('/api/v1/telemetry', telemetryRoutes);
 
 // Error Handling Middleware (catch all)
 app.use((err, req, res, next) => {

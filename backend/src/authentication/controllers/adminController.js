@@ -2,6 +2,7 @@ const User = require('../models/User');
 const TrainingRequest = require('../../models/TrainingRequest');
 const StoredModel = require('../../models/StoredModel');
 const Hospital = require('../models/Hospital');
+const { getLiveTelemetryNodes } = require('../../services/telemetryService');
 const AuditLog = require('../models/AuditLog');
 const AuditService = require('../services/auditService');
 const { ROLES } = require('../permissions/roles');
@@ -302,31 +303,62 @@ const getTelemetry = async (req, res) => {
       status: { $in: ['OPEN', 'ACTIVE'] }
     });
 
-    const activeHospitals = await Hospital.find({ status: 'active' });
+    const liveNodes = await getLiveTelemetryNodes({ isAdmin: true });
 
-    // Clean integration point: Only actual data is returned.
-    const nodesTelemetry = activeHospitals.map(h => ({
-      hospital_id: h.hospital_id,
-      hospital_name: h.name,
-      telemetry_state: 'NOT AVAILABLE', // Waiting for actual training node connection
-      current_epoch: null,
-      total_epochs: null,
-      loss: null,
-      accuracy: null,
-      gpu_status: 'Not connected',
-      vram_usage: 'Not available',
-      cpu_usage: 'Not available',
-      ram_usage: 'Not available',
-      last_heartbeat: null
-    }));
+    const nodesTelemetry = liveNodes.map((live) => {
+      if (!live.last_telemetry_at) {
+        return {
+          hospital_id: live.hospital_id,
+          hospital_name: live.hospital_name,
+          telemetry_state: 'NOT AVAILABLE',
+          current_epoch: null,
+          total_epochs: null,
+          loss: null,
+          accuracy: null,
+          gpu_status: 'Not connected',
+          vram_usage: 'Not available',
+          cpu_usage: 'Not available',
+          ram_usage: 'Not available',
+          last_heartbeat: null,
+        };
+      }
+      const m = live.metrics || {};
+      const hm = live.hardware_metadata || {};
+      return {
+        hospital_id: live.hospital_id,
+        hospital_name: live.hospital_name,
+        telemetry_state: live.telemetry_state,
+        training_status: live.training_status,
+        federation_job_id: live.federation_job_id,
+        round_id: live.round_id,
+        training_run_id: live.training_run_id,
+        current_epoch: live.training_epoch ?? null,
+        total_epochs: null,
+        loss: null,
+        accuracy: null,
+        gpu_status: hm.gpu_available ? (hm.gpu_name || 'CUDA GPU') : 'Unavailable (CPU only)',
+        vram_usage: hm.gpu_available && m.vram_used_mb != null
+          ? `${(m.vram_used_mb / 1024).toFixed(2)} GB`
+          : 'Not available',
+        cpu_usage: m.cpu_percent != null ? `${m.cpu_percent}%` : 'Not available',
+        ram_usage: m.ram_percent != null ? `${m.ram_percent}%` : 'Not available',
+        metrics: live.metrics,
+        hardware_metadata: live.hardware_metadata,
+        last_heartbeat: live.last_telemetry_at,
+      };
+    });
+
+    const hasLive = nodesTelemetry.some((n) => n.telemetry_state === 'LIVE');
 
     res.status(200).json({
       success: true,
       data: {
-        status: activeRequests.length > 0 ? 'ACTIVE_MONITORING' : 'IDLE',
+        status: hasLive || activeRequests.length > 0 ? 'ACTIVE_MONITORING' : 'IDLE',
         active_requests_count: activeRequests.length,
         hospital_nodes: nodesTelemetry,
-        message: 'Waiting for training telemetry from connected hospital nodes'
+        message: hasLive
+          ? 'Receiving live hardware telemetry from hospital nodes'
+          : 'Waiting for training telemetry from connected hospital nodes'
       }
     });
   } catch (error) {

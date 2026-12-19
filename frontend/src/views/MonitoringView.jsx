@@ -34,7 +34,7 @@ export const MonitoringView = () => {
 
       {myRequests.error && <Notice tone="error">{myRequests.error}</Notice>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+      <div className="responsive-grid-4">
         {[['OPEN REQUESTS', open.length], ['JOINED, NOT STARTED', count('ACCEPTED')], ['TRAINING', count('TRAINING')], ['COMPLETED', count('COMPLETED')]].map(([label, value]) => (
           <div key={label} className="card">
             <div style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 600 }}>{label}</div>
@@ -73,7 +73,7 @@ export const MonitoringView = () => {
       </div>
 
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '11px', color: 'var(--text-muted)' }}>
-        <Cpu size={13} /> GPU, VRAM and network telemetry per hospital: not available (Module 13 is not implemented).
+        <Cpu size={13} /> Hardware telemetry (CPU, RAM, GPU, VRAM) is restricted to Consortium Admins and each Hospital&apos;s own operator.
       </div>
     </div>
   );

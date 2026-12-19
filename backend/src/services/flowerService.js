@@ -99,9 +99,26 @@ const start = async (job) => {
       flowerArgs.push('--backend-ca', backendCa);
     }
   }
-  const child = spawn('python', flowerArgs, {
-    cwd: REPO_ROOT, env: { ...process.env, PYTHONPATH: '.', PYTHONUNBUFFERED: '1' },
-  });
+  const pythonPath = process.env.MEDFL_PYTHON ||
+  path.join(
+    REPO_ROOT,
+    '.venv',
+    process.platform === 'win32' ? 'Scripts' : 'bin',
+    process.platform === 'win32' ? 'python.exe' : 'python'
+  );
+
+if (!fs.existsSync(pythonPath)) {
+  throw new Error(`Project Python interpreter not found: ${pythonPath}`);
+}
+
+const child = spawn(pythonPath, flowerArgs, {
+  cwd: REPO_ROOT,
+  env: {
+    ...process.env,
+    PYTHONPATH: REPO_ROOT,
+    PYTHONUNBUFFERED: '1',
+  },
+});
   const log = (data) => process.stdout.write(`[flower ${jobId}] ${data}`);
   child.stdout?.on('data', log);
   child.stderr?.on('data', log);

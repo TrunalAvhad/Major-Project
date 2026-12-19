@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useFederationStore, COLLECTING } from '../stores/federationStore';
-import { Network, Plus, CheckCircle, RefreshCw, Play, CheckCircle2, AlertTriangle, ShieldAlert, XCircle, Info } from 'lucide-react';
+import { useTelemetryStore } from '../stores/telemetryStore';
+import { useUiStore } from '../stores/uiStore';
+import { Network, Plus, CheckCircle, RefreshCw, Play, CheckCircle2, AlertTriangle, ShieldAlert, XCircle, Info, BarChart3 } from 'lucide-react';
 import { useConfirm } from '../components/common/ConfirmDialog';
 import { Notice } from '../components/common/Notice';
 import { useAggregateRound } from '../components/federation/AggregateRoundDialog';
 import { FlowerRunPanel } from '../components/federation/FlowerRunPanel';
+import { LiveHardwareTelemetryPanel } from '../components/telemetry/LiveHardwareTelemetryPanel';
 
 const FIELD_STYLE = { padding: '8px', background: 'var(--bg-nested)', color: '#fff', border: '1px solid var(--border-subtle)', borderRadius: '4px' };
 
@@ -128,6 +131,11 @@ export const FederatedTrainingView = () => {
     jobs: jobsResource, architectures: archResource, loadJobs, loadArchitectures,
     createJob, createRound, deleteJob, deleteRound, hospitalNames, decideParticipation, startFlower,
   } = useFederationStore();
+  const liveTelemetry = useTelemetryStore((s) => s.live);
+  const loadLiveTelemetry = useTelemetryStore((s) => s.loadLive);
+  const startTelemetryRealtime = useTelemetryStore((s) => s.startRealtime);
+  const setTelemetryFilters = useTelemetryStore((s) => s.setFilters);
+  const setActiveScreen = useUiStore((s) => s.setActiveScreen);
   const [aggregateDialog, startAggregate] = useAggregateRound();
   const jobs = jobsResource.data;
   const architectures = archResource.data;
@@ -193,7 +201,7 @@ export const FederatedTrainingView = () => {
     }
   };
 
-  const loadJobsAndArchs = () => Promise.all([loadJobs(), loadArchitectures()]);
+  const loadJobsAndArchs = () => Promise.all([loadJobs(), loadArchitectures(), loadLiveTelemetry()]);
   // The list stays visible while it reloads, so the button itself shows that a refresh is running.
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
@@ -203,6 +211,7 @@ export const FederatedTrainingView = () => {
 
   useEffect(() => {
     loadJobsAndArchs();
+    startTelemetryRealtime();
   }, []);
 
   // Default the form's architecture to the first one the registry offers.
@@ -417,6 +426,41 @@ export const FederatedTrainingView = () => {
                   )}
                 </div>
                 {job.plan?.protocol === 'flower' && <FlowerRunPanel job={job} hospitalNames={hospitalNames} onMessage={setMessage} />}
+                {!readOnly && (() => {
+                  const approvedIds = new Set([
+                    ...(job.participants || []).filter((p) => p.authorization_status === 'APPROVED').map((p) => p.hospital_identifier),
+                    ...(job.expected_participants || []),
+                  ]);
+                  const jobNodes = (liveTelemetry.data?.nodes || []).filter(
+                    (n) => n.federation_job_id === job.federation_job_id || approvedIds.has(n.hospital_id)
+                  );
+                  return (
+                    <div style={{ marginBottom: '12px' }}>
+                      <LiveHardwareTelemetryPanel
+                        nodes={jobNodes}
+                        staleThresholdSeconds={liveTelemetry.data?.stale_threshold_seconds || 15}
+                        compact
+                        title={`Participating Hospital Hardware (${job.federation_job_id})`}
+                        onSelectHospitalHistory={(hid) => {
+                          setTelemetryFilters({ federation_job_id: job.federation_job_id, hospital_ids: [hid] });
+                          setActiveScreen('monitoring');
+                        }}
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
+                        <button
+                          className="btn btn-secondary"
+                          style={{ fontSize: '11px', padding: '4px 10px' }}
+                          onClick={() => {
+                            setTelemetryFilters({ federation_job_id: job.federation_job_id, hospital_ids: [] });
+                            setActiveScreen('monitoring');
+                          }}
+                        >
+                          <BarChart3 size={12} /> Open Historical Telemetry Charts
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
                 {roundForm?.jobId === job.federation_job_id && (
                   <form onSubmit={(e) => handleCreateRound(e, job)} style={{ display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '12px', padding: '12px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
                     <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--text-muted)' }}>

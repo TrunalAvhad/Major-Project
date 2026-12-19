@@ -75,6 +75,17 @@ const startServer = async () => {
     const protocol = isTls ? 'https' : 'http';
     console.log(`🚀 Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT} (${protocol.toUpperCase()})`);
     console.log(`📡 API Endpoints available at: ${protocol}://localhost:${PORT}/api/v1`);
+    // Sync historical resource statistics into SQLite idempotently on server startup
+    const { importHistoricalTelemetry } = require('./src/services/telemetryService');
+    importHistoricalTelemetry()
+      .then((res) => {
+        if (res && (res.imported_samples > 0 || res.imported_summaries > 0)) {
+          console.log(`[telemetry] Imported ${res.imported_samples} historical snapshot(s) and ${res.imported_summaries} resource summary row(s) into federation_metadata.db`);
+        }
+      })
+      .catch((err) => {
+        console.warn('[telemetry] Historical import warning:', err.message);
+      });
   });
 
   return server;

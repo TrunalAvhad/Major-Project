@@ -7,11 +7,12 @@ import {
   ShieldCheck, 
   Cpu, 
   Bell, 
-  Server
+  Server,
+  Menu
 } from 'lucide-react';
 
 export const HospitalTopNav = () => {
-  const { activeScreen, setActiveScreen } = useUiStore();
+  const { activeScreen, setActiveScreen, mobileMenuOpen, setMobileMenuOpen } = useUiStore();
   const hospitalId = useAuthStore(selectHospitalId);
   const hardware = useMLStore((s) => s.hardware);
   const trainingJob = useMLStore((s) => s.trainingJob);
@@ -51,9 +52,16 @@ export const HospitalTopNav = () => {
       gap: '16px',
       flexShrink: 0
     }}>
-      {/* Left: View Title */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+      {/* Left: Mobile Drawer Toggle + View Title */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+        <button
+          className="mobile-menu-btn"
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          aria-label="Toggle navigation menu"
+        >
+          <Menu size={16} />
+        </button>
+        <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {tabLabels[activeScreen] || 'Hospital Workstation'}
         </div>
         <span className="badge badge-teal font-mono" style={{ fontSize: '11px' }}>
@@ -64,7 +72,7 @@ export const HospitalTopNav = () => {
       {/* Right: Hardware Telemetry Bar & Privacy Lock */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
         {/* Hardware Status Strip */}
-        <div style={{
+        <div className="desktop-only-strip" style={{
           display: 'flex',
           alignItems: 'center',
           gap: '12px',
@@ -112,6 +120,7 @@ export const HospitalTopNav = () => {
 
         {/* Zero Raw Egress Lock Indicator */}
         <div 
+          className="desktop-only-strip"
           title="Privacy Guard Active: Raw patient scans never leave this machine. Only encrypted gradients/weights are shared."
           style={{
             display: 'flex',

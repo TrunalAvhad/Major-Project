@@ -6,12 +6,30 @@ const { notifyHospitals } = require('../services/notificationService');
 
 const callPythonAdapter = (payload) => {
   return new Promise((resolve, reject) => {
-    const pythonPath = 'python'; // Ensure python is in PATH
-    const adapterPath = path.resolve(__dirname, '../../../federation/api_adapter.py');
-    const child = spawn(pythonPath, [adapterPath], {
-      cwd: path.resolve(__dirname, '../../../'),
-      env: { ...process.env, PYTHONPATH: '.' }
-    });
+    const repoRoot = path.resolve(__dirname, '../../../');
+
+const pythonPath = process.env.MEDFL_PYTHON ||
+  path.join(
+    repoRoot,
+    '.venv',
+    process.platform === 'win32' ? 'Scripts' : 'bin',
+    process.platform === 'win32' ? 'python.exe' : 'python'
+  );
+
+const adapterPath = path.join(
+  repoRoot,
+  'federation',
+  'api_adapter.py'
+);
+
+const child = spawn(pythonPath, [adapterPath], {
+  cwd: repoRoot,
+  env: {
+    ...process.env,
+    PYTHONPATH: repoRoot,
+    PYTHONUNBUFFERED: '1'
+  }
+});
     
     let stdoutData = '';
     let stderrData = '';

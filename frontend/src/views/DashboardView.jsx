@@ -84,7 +84,7 @@ const AdminOverview = () => {
       {aggregateDialog}
       {errors.map((e) => <Notice key={e} tone="error">{e}</Notice>)}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+      <div className="responsive-grid-4">
         <StatCard label="ACTIVE HOSPITALS" icon={Building2} value={hospitals.length}
           sub="Registered with status active" onClick={() => setActiveScreen('hospitals')} />
         <StatCard label="TRAINING REQUESTS" icon={Layers} value={openRequests}
@@ -199,7 +199,7 @@ const ResearcherOverview = () => {
   return (
     <div style={{ padding: '16px 20px', height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {myRequests.error && <Notice tone="error">{myRequests.error}</Notice>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+      <div className="responsive-grid-4">
         <StatCard label="MY REQUESTS" icon={Layers} value={requests.length}
           sub={`${requests.filter((r) => ['OPEN', 'ACTIVE'].includes(r.status)).length} open or active`} onClick={() => setActiveScreen('training')} />
         <StatCard label="PARTICIPATING HOSPITALS" icon={Building2} value={hospitals.size} sub="across my requests" onClick={() => setActiveScreen('hospitals')} />

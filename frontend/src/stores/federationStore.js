@@ -52,16 +52,36 @@ export const useFederationStore = create((set, get) => ({
 
   startFlowerSync: (hospitalId) => {
     clearInterval(flowerTimer);
+    const hasHospitalAuth = () => {
+      const u = authService.getCurrentUser();
+      return Boolean(authService.getToken() && u && u.role === 'hospital_operator' && u.hospital_id === hospitalId);
+    };
+    if (!hasHospitalAuth()) return;
     const session = get().session;
     const tick = async () => {
-      if (get().session !== session) return;
+      if (get().session !== session || !hasHospitalAuth()) {
+        get().stopFlowerSync();
+        return;
+      }
       let jobs;
       let local;
       try {
         jobs = unwrap(await federation.getJobs(), 'jobs') || [];
+        if (get().session !== session || !hasHospitalAuth()) {
+          get().stopFlowerSync();
+          return;
+        }
         local = (await ml.get('/federation/flower/status')).connections || [];
-      } catch { return; }                       // backend or local service briefly unreachable
-      if (get().session !== session) return;
+      } catch (err) {
+        if (err && (err.status === 401 || err.status === 403 || err.code === 'ML_AUTH_CONTEXT_REQUIRED')) {
+          get().stopFlowerSync();
+        }
+        return;
+      }
+      if (get().session !== session || !hasHospitalAuth()) {
+        get().stopFlowerSync();
+        return;
+      }
       const byJob = Object.fromEntries(local.map((c) => [c.job_id, c]));
       set((s) => ({ flower: byJob, jobs: s.jobs.status === 'ready' ? { ...s.jobs, data: jobs } : s.jobs }));
       for (const job of jobs) {
@@ -116,6 +136,11 @@ export const useFederationStore = create((set, get) => ({
   }),
 
   loadTaskVocabulary: async () => {
+    const user = authService.getCurrentUser();
+    if (!user || user.role !== 'hospital_operator' || !user.hospital_id) {
+      set({ taskVocabulary: [] });
+      return;
+    }
     const session = get().session;
     const { tasks } = await ml.get('/federation/task-vocabulary').catch(() => ({ tasks: [] }));
     if (get().session === session) set({ taskVocabulary: tasks || [] });

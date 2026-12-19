@@ -281,6 +281,7 @@ Local ML service environment variables (all optional):
 | `docs/module9_readme.md` | Module 9 federated learning (jobs, rounds, base models, validation, FedAvg, notifications) |
 | `docs/module10_readme.md` | Module 10 differential privacy (DP-SGD, Opacus, RDP accounting, privacy budget) |
 | `docs/module12_readme.md` | Module 12 Byzantine/malicious update detection (L2, cosine, sample-count checks, auditable skipped checks, UI) |
+| `docs/module13_readme.md` | Module 13 monitoring and telemetry (live per-hospital hardware telemetry, historical charts, mobile-responsive monitoring) |
 | `architecture.md` | overall platform architecture and team structure |
 | `ml_pipeline_architecture.md` | ML pipeline architecture and the Hospital Desktop integration |
 | `docs/module1_readme.md` - `docs/module3_readme.md` | authentication, researcher desktop, hospital desktop |
@@ -290,10 +291,11 @@ Local ML service environment variables (all optional):
 
 | Implemented and tested | Partial | Not implemented yet |
 |---|---|---|
-| Modules 1-3 (auth, researcher/admin screens, hospital screens; a few screens are marked mock) | 11 secure communication (TLS implemented and tested; final manual checks open), 13 monitoring, 14 storage/audit, 15 versioning, 18 notifications (messages are mock), 19 tests, 20 experiments (benchmarks only) | 17 mobile app, 21 packaging |
+| Modules 1-3 (auth, researcher/admin screens, hospital screens; a few screens are marked mock) | 11 secure communication (TLS implemented and tested; final manual checks open), 14 storage/audit, 15 versioning, 18 notifications (messages are mock), 19 tests, 20 experiments (benchmarks only) | 17 mobile app, 21 packaging |
 | Modules 4-8, 16 (hospital-side ML pipeline) | | |
 | 10 differential privacy (DP-SGD, privacy accounting and budget, see [docs/module10_readme.md](docs/module10_readme.md)) | | |
 | 12 Byzantine/malicious update detection (L2 norm, L2 ratio, cosine checks, sample-count consistency; auditable skipped checks; see [docs/module12_readme.md](docs/module12_readme.md)) | | |
+| 13 monitoring and telemetry (live hardware telemetry, historical charts, mobile-responsive monitoring, see [docs/module13_readme.md](docs/module13_readme.md)) | | |
 | Module 9 federated learning (central server; jobs run through Flower in the app, manual rounds also available) | | |
 
 Full per-module status: `docs/README.md` section 2.

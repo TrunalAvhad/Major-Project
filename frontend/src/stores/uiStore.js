@@ -10,10 +10,12 @@ export const useUiStore = create(persist(
     activeScreen: 'home',
     activeModal: null,          // 'haltTraining' | 'quarantine' | 'exportWeights' | null
     activeMockState: 'normal',  // StatesDemoView preview: 'normal' | 'loading' | 'empty' | 'error'
+    mobileMenuOpen: false,
 
-    setActiveScreen: (activeScreen) => set({ activeScreen }),
+    setActiveScreen: (activeScreen) => set({ activeScreen, mobileMenuOpen: false }),
     setActiveModal: (activeModal) => set({ activeModal }),
     setActiveMockState: (activeMockState) => set({ activeMockState }),
+    setMobileMenuOpen: (mobileMenuOpen) => set({ mobileMenuOpen }),
   }),
   {
     name: 'medfl_ui',

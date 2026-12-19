@@ -2,6 +2,8 @@ import React, { useEffect } from 'react';
 import { useUiStore } from '../stores/uiStore';
 import { useAuthStore, selectHospitalId, selectHospitalName } from '../stores/authStore';
 import { useMLStore } from '../stores/mlStore';
+import { useTelemetryStore } from '../stores/telemetryStore';
+import { LiveHardwareTelemetryPanel } from '../components/telemetry/LiveHardwareTelemetryPanel';
 import PrivacyNotice from '../components/common/PrivacyNotice';
 import {
   Building2,
@@ -25,11 +27,14 @@ const DashboardView = () => {
   const hospitalName = useAuthStore(selectHospitalName);
   const { hardware, hardwareError, datasets, activeDataset, trainingJob, serviceStatus, refreshRuns } = useMLStore();
   const runs = useMLStore((s) => s.runs.data);
+  const { live, loadLive, startRealtime } = useTelemetryStore();
 
   // Refreshed again by the store itself whenever a training run finishes.
   useEffect(() => {
+    loadLive();
+    startRealtime();
     if (serviceStatus === 'online') refreshRuns();
-  }, [serviceStatus, refreshRuns]);
+  }, [serviceStatus, refreshRuns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isTraining = trainingJob?.status === 'running';
   const lastEpoch = trainingJob?.epochs?.[trainingJob.epochs.length - 1];
@@ -121,7 +126,15 @@ const DashboardView = () => {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px', marginBottom: '16px' }}>
+      <LiveHardwareTelemetryPanel
+        nodes={live.data?.nodes || []}
+        staleThresholdSeconds={live.data?.stale_threshold_seconds || 15}
+        compact
+        title={`Live Node Hardware Heartbeat (${hospitalId || 'Local'})`}
+        onSelectHospitalHistory={() => setActiveTab('training_monitor')}
+      />
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px', marginBottom: '16px', marginTop: '16px' }}>
         <div className="card">
           <div className="card-title" style={{ justifyContent: 'space-between' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><Database size={15} color="var(--accent-teal)" /> Active Local Dataset</span>

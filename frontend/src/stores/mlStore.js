@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import ml from '../services/mlClient';
+import authService from '../services/authService';
 import datasetService from '../services/datasetService';
 import preprocessingService from '../services/preprocessingService';
 import resourceService from '../services/resourceService';
@@ -137,6 +138,10 @@ export const useMLStore = create((set, get) => {
 
     /** Called once a hospital operator is signed in. */
     connect: async (hospitalId) => {
+      const user = authService.getCurrentUser();
+      if (!hospitalId || !user || user.role !== 'hospital_operator' || user.hospital_id !== hospitalId) {
+        return;
+      }
       const session = get().session;
       set({ hospitalId });
       try {

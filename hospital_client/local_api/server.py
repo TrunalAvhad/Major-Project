@@ -61,7 +61,33 @@ ORIGINS = {
     ).split(",")
     if o.strip()
 }
-BACKEND_URL = os.environ.get("ML_BACKEND_URL", "http://localhost:5000/api/v1").rstrip("/")
+def _resolve_default_backend_url() -> str:
+    explicit = os.environ.get("ML_BACKEND_URL")
+    if explicit:
+        return explicit.rstrip("/")
+    port = "5000"
+    tls_enabled = os.environ.get("TLS_ENABLED", "").lower() == "true"
+    backend_env = os.path.join(REPO_ROOT, "backend", ".env")
+    if os.path.isfile(backend_env):
+        try:
+            with open(backend_env, "r", encoding="utf-8") as f:
+                for raw in f:
+                    line = raw.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, _, v = line.partition("=")
+                    k, v = k.strip(), v.strip()
+                    if k == "TLS_ENABLED":
+                        tls_enabled = v.lower() == "true"
+                    elif k == "PORT" and v.isdigit():
+                        port = v
+        except Exception:
+            pass
+    proto = "https" if tls_enabled else "http"
+    return f"{proto}://localhost:{port}/api/v1"
+
+
+BACKEND_URL = _resolve_default_backend_url()
 WORK_DIR = os.path.abspath(os.environ.get("ML_WORK_DIR", os.path.join(os.path.expanduser("~"), "medfl_ml_work")))
 
 MAX_BODY = 50 * 1024 * 1024
@@ -111,7 +137,11 @@ def get_backend_ssl_context(backend_url: str = BACKEND_URL) -> Optional[ssl.SSLC
     if not backend_url.startswith("https://"):
         return None
 
-    ca_path = os.environ.get("ML_BACKEND_CA")
+    ca_path = os.environ.get("ML_BACKEND_CA") or os.environ.get("FLOWER_CA")
+    if not ca_path:
+        default_ca = os.path.join(REPO_ROOT, "certs", "ca.pem")
+        if os.path.isfile(default_ca):
+            ca_path = default_ca
     if ca_path:
         if not os.path.isfile(ca_path):
             raise ApiError(500, f"Configured ML_BACKEND_CA file not found or unreadable: '{ca_path}'.")
@@ -171,6 +201,7 @@ def backend_urlopen(req: urllib.request.Request, timeout: float = 10):
 # ---------------------------------------------------------------- auth
 
 _auth_cache = {}
+_hospital_tokens = {}  # hospital_id -> latest verified bearer token (never logged)
 _auth_lock = threading.Lock()
 
 
@@ -201,16 +232,174 @@ def authenticate(headers) -> dict:
     auth = headers.get("Authorization", "")
     if not auth.startswith("Bearer ") or len(auth) <= 7:
         raise ApiError(401, "Missing bearer token. Please sign in.")
-    user = verify_token(auth[7:])
+    token = auth[7:]
+    user = verify_token(token)
     if user.get("role") != "hospital_operator":
         raise ApiError(403, "Only hospital operators can use the local ML service.")
+    hid = user.get("hospital_id")
+    if hid:
+        with _auth_lock:
+            _hospital_tokens[hid] = token
     return user
+
+
+def _get_hospital_token(hospital_id: Optional[str]) -> Optional[str]:
+    if not hospital_id:
+        return None
+    with _auth_lock:
+        return _hospital_tokens.get(hospital_id)
 
 
 # ---------------------------------------------------------------- jobs
 
 _jobs = {}
 _jobs_lock = threading.Lock()
+_telemetry_publishers = {}     # job_id -> TelemetryPublisher | ("attached", hospital_id)
+_heartbeat_publishers = {}     # hospital_id -> persistent TelemetryPublisher
+_telemetry_lock = threading.Lock()
+
+
+def _telemetry_post(url: str, body_bytes: bytes, token: str) -> int:
+    req = urllib.request.Request(
+        url,
+        data=body_bytes,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
+    )
+    with backend_urlopen(req, timeout=5) as r:
+        return r.status
+
+
+def _ensure_hospital_heartbeat(hospital_id: Optional[str]) -> None:
+    """Ensures one persistent idle/active hardware heartbeat publisher per authenticated hospital."""
+    if not hospital_id or os.environ.get("TELEMETRY_ENABLED", "true").lower() == "false":
+        return
+    with _telemetry_lock:
+        existing = _heartbeat_publishers.get(hospital_id)
+        if existing is not None and existing.is_running():
+            return
+    try:
+        from hospital_client.telemetry.publisher import TelemetryPublisher
+
+        pub = TelemetryPublisher(
+            backend_url=BACKEND_URL,
+            token_supplier=lambda hid=hospital_id: _get_hospital_token(hid),
+            training_status="IDLE",
+            post_fn=_telemetry_post,
+        )
+        with _telemetry_lock:
+            current = _heartbeat_publishers.get(hospital_id)
+            if current is not None and current.is_running():
+                return
+            _heartbeat_publishers[hospital_id] = pub
+        pub.start()
+    except Exception as e:
+        sys.stderr.write(f"[telemetry] Failed to start hospital heartbeat for {hospital_id}: {e}\n")
+
+
+def _stop_all_telemetry() -> None:
+    with _telemetry_lock:
+        job_pubs = [p for p in _telemetry_publishers.values() if not isinstance(p, tuple)]
+        _telemetry_publishers.clear()
+        hb_pubs = list(_heartbeat_publishers.values())
+        _heartbeat_publishers.clear()
+    for pub in job_pubs:
+        try:
+            pub.stop(final_status="CANCELLED")
+        except Exception:
+            pass
+    for pub in hb_pubs:
+        try:
+            pub.stop(final_status=None)
+        except Exception:
+            pass
+
+
+def _start_telemetry_for_job(job: "Job") -> None:
+    if job.kind not in ("train", "preprocess") or os.environ.get("TELEMETRY_ENABLED", "true").lower() == "false":
+        return
+    if not job.owner:
+        return
+    status_label = "PREPROCESSING" if job.kind == "preprocess" else "TRAINING"
+
+    def _progress():
+        last = job.epochs[-1] if job.epochs else {}
+        return {
+            "training_epoch": last.get("epoch"),
+            "total_epochs": last.get("total_epochs"),
+            "error_info": job.error,
+        }
+
+    with _telemetry_lock:
+        if job.id in _telemetry_publishers:
+            return
+        hb_pub = _heartbeat_publishers.get(job.owner)
+        if hb_pub is not None and hb_pub.is_running():
+            _telemetry_publishers[job.id] = ("attached", job.owner)
+        else:
+            hb_pub = None
+
+    if hb_pub is not None:
+        hb_pub.set_context(
+            training_status=status_label,
+            training_run_id=job.meta.get("model_id") or job.id,
+            federation_job_id=job.meta.get("job_id"),
+            round_id=job.meta.get("round_id"),
+            request_id=job.meta.get("request_id"),
+            progress_supplier=_progress,
+            process_pid_supplier=lambda j=job: j.proc.pid if j.proc is not None else None,
+        )
+        return
+
+    if job.kind != "train":
+        return
+
+    try:
+        from hospital_client.telemetry.publisher import TelemetryPublisher
+
+        pub = TelemetryPublisher(
+            backend_url=BACKEND_URL,
+            token_supplier=lambda hid=job.owner: _get_hospital_token(hid),
+            training_status="TRAINING",
+            training_run_id=job.meta.get("model_id") or job.id,
+            federation_job_id=job.meta.get("job_id"),
+            round_id=job.meta.get("round_id"),
+            request_id=job.meta.get("request_id"),
+            post_fn=_telemetry_post,
+            progress_supplier=_progress,
+            process_pid_supplier=lambda j=job: j.proc.pid if j.proc is not None else None,
+        )
+        with _telemetry_lock:
+            if job.id in _telemetry_publishers:
+                return
+            _telemetry_publishers[job.id] = pub
+        pub.start()
+    except Exception as e:
+        sys.stderr.write(f"[telemetry] Failed to start publisher: {e}\n")
+
+
+def _stop_telemetry_for_job(job: "Job") -> None:
+    with _telemetry_lock:
+        entry = _telemetry_publishers.pop(job.id, None)
+        hb_pub = _heartbeat_publishers.get(entry[1]) if isinstance(entry, tuple) and entry[0] == "attached" else None
+    if entry is None:
+        return
+    status_map = {"succeeded": "COMPLETED", "cancelled": "CANCELLED", "failed": "FAILED"}
+    final_status = status_map.get(job.status, "FAILED")
+    if hb_pub is not None:
+        try:
+            hb_pub.clear_training_context(final_status=final_status, error_info=job.error)
+        except Exception:
+            pass
+        return
+    try:
+        entry.stop(final_status=final_status)
+    except Exception:
+        pass
 
 
 def _module_cmd(module: str, *args) -> list:
@@ -249,6 +438,7 @@ class Job:
 
 
 def _run_job(job: Job) -> None:
+    _start_telemetry_for_job(job)
     try:
         job.proc = subprocess.Popen(job.cmd, cwd=REPO_ROOT, env=_child_env(), stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -284,6 +474,7 @@ def _run_job(job: Job) -> None:
         job.error = str(e)
     finally:
         job.finished_at = time.time()
+        _stop_telemetry_for_job(job)
 
 
 def _failure_message(lines: list, code: int) -> str:
@@ -461,6 +652,25 @@ def _slug(text: str) -> str:
 
 def r_health(h, m, q):
     return {"status": "ok", "service": "medfl-local-ml"}
+
+
+def r_telemetry_status(h, m, q):
+    hid = h.ws.hospital_id
+    with _jobs_lock:
+        active_job_ids = [j.id for j in _jobs.values() if j.owner == hid and j.kind in ("train", "preprocess") and j.status == "running"]
+    with _telemetry_lock:
+        active_pubs = []
+        for jid, pub in _telemetry_publishers.items():
+            if jid in active_job_ids and not isinstance(pub, tuple):
+                active_pubs.append({"job_id": jid, **pub.stats()})
+        hb = _heartbeat_publishers.get(hid)
+        hb_stats = {"hospital_id": hid, "mode": "heartbeat", **hb.stats()} if hb is not None else None
+    return {
+        "active": len(active_pubs) > 0 or bool(hb_stats and hb_stats.get("running")),
+        "publishers": active_pubs,
+        "heartbeat": hb_stats,
+        "backend_url": BACKEND_URL,
+    }
 
 
 def r_resources(h, m, q):
@@ -1301,6 +1511,7 @@ def r_flower_status(h, m, q):
 
 ROUTES = [
     ("GET", re.compile(r"/api/ml/health"), r_health, True),
+    ("GET", re.compile(r"/api/ml/telemetry/status"), r_telemetry_status, False),
     ("GET", re.compile(r"/api/ml/resources"), r_resources, False),
     ("POST", re.compile(r"/api/ml/browse-folder"), r_browse, False),
     ("POST", re.compile(r"/api/ml/browse-csv"), r_browse_csv, False),
@@ -1398,7 +1609,9 @@ class Handler(BaseHTTPRequestHandler):
                 match = pattern.fullmatch(url.path)
                 if match and route_method == method:
                     if not public:
-                        self.ws = Workspace(authenticate(self.headers).get("hospital_id"))
+                        user = authenticate(self.headers)
+                        self.ws = Workspace(user.get("hospital_id"))
+                        _ensure_hospital_heartbeat(self.ws.hospital_id)
                     out = handler(self, match, parse_qs(url.query))
                     status = 200
                     if isinstance(out, tuple) and isinstance(out[0], int):
@@ -1433,6 +1646,7 @@ def main():
     finally:
         for job in list(_jobs.values()):
             cancel_job(job)
+        _stop_all_telemetry()
         server.server_close()
 
 

@@ -7,6 +7,7 @@ import { useFederationStore } from './federationStore';
 import { useAdminStore } from './adminStore';
 import { useRequestsStore } from './requestsStore';
 import { useCommunicationStore } from './communicationStore';
+import { useTelemetryStore } from './telemetryStore';
 
 /**
  * Session (Module 1). The JWT itself stays in authService, the only place it is read.
@@ -14,7 +15,7 @@ import { useCommunicationStore } from './communicationStore';
  * (datasets, training runs, federation jobs...) is still in memory for the next.
  */
 const resetDataStores = () => {
-  [useMLStore, useFederationStore, useAdminStore, useRequestsStore, useCommunicationStore]
+  [useMLStore, useFederationStore, useAdminStore, useRequestsStore, useCommunicationStore, useTelemetryStore]
     .forEach((store) => store.getState().reset());
 };
 
@@ -28,6 +29,8 @@ export const useAuthStore = create((set) => {
     if (user.role === 'hospital_operator') {
       useMLStore.getState().connect(user.hospital_id);
       useFederationStore.getState().startFlowerSync(user.hospital_id);   // Flower jobs train in the background
+    } else {
+      useFederationStore.getState().stopFlowerSync?.();
     }
   };
 

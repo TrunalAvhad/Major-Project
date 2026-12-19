@@ -42,6 +42,7 @@ import { StatesDemoView } from './views/StatesDemoView';
 import { AdminApprovalView } from './views/AdminApprovalView';
 import { AdminDiseaseModelsView } from './views/AdminDiseaseModelsView';
 import { AdminFederationModelsView } from './views/AdminFederationModelsView';
+import { AdminMonitoringView } from './views/AdminMonitoringView';
 
 // Hospital Operator Views
 import HospitalDashboardView from './views/HospitalDashboardView';
@@ -58,6 +59,8 @@ import HospitalFederationView from './views/HospitalFederationView';
 
 const MainLayout = () => {
   const activeScreen = useUiStore((s) => s.activeScreen);
+  const mobileMenuOpen = useUiStore((s) => s.mobileMenuOpen);
+  const setMobileMenuOpen = useUiStore((s) => s.setMobileMenuOpen);
   const authStatus = useAuthStore((s) => s.status);
   const userRole = useAuthStore(selectRole);
 
@@ -128,8 +131,11 @@ const MainLayout = () => {
 
     return (
       <div style={{ display: 'flex', width: '100vw', height: '100vh', overflow: 'hidden' }}>
-        <HospitalSidebar />
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+        <div className={`mobile-drawer-backdrop ${mobileMenuOpen ? 'open' : ''}`} onClick={() => setMobileMenuOpen(false)} />
+        <div className={`app-sidebar-shell ${mobileMenuOpen ? 'open' : ''}`}>
+          <HospitalSidebar />
+        </div>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', minWidth: 0 }}>
           <HospitalTopNav />
           <main style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
             {renderHospitalScreen()}
@@ -148,6 +154,7 @@ const MainLayout = () => {
         case 'disease-models': return <AdminDiseaseModelsView />;
         case 'hospitals': return <HospitalsView />;
         case 'training': return <FederatedTrainingView />;
+        case 'monitoring': return <AdminMonitoringView />;
         case 'federation-models': return <AdminFederationModelsView />;
         case 'models': return <ModelsView />;
         case 'audit': return <AuditLogsView />;
@@ -162,8 +169,11 @@ const MainLayout = () => {
 
     return (
       <div style={{ display: 'flex', width: '100vw', height: '100vh', overflow: 'hidden' }}>
-        <AdminSidebar /> 
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+        <div className={`mobile-drawer-backdrop ${mobileMenuOpen ? 'open' : ''}`} onClick={() => setMobileMenuOpen(false)} />
+        <div className={`app-sidebar-shell ${mobileMenuOpen ? 'open' : ''}`}>
+          <AdminSidebar />
+        </div>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', minWidth: 0 }}>
           <TopNav />
           <main style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
             {renderAdminScreen()}
@@ -195,8 +205,11 @@ const MainLayout = () => {
 
   return (
     <div style={{ display: 'flex', width: '100vw', height: '100vh', overflow: 'hidden' }}>
-      <Sidebar />
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+      <div className={`mobile-drawer-backdrop ${mobileMenuOpen ? 'open' : ''}`} onClick={() => setMobileMenuOpen(false)} />
+      <div className={`app-sidebar-shell ${mobileMenuOpen ? 'open' : ''}`}>
+        <Sidebar />
+      </div>
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', minWidth: 0 }}>
         <TopNav />
         <main style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
           {renderResearcherScreen()}

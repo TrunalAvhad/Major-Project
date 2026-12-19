@@ -5,10 +5,12 @@ import { useAuthStore, selectRole } from '../../stores/authStore';
 import { useFederationStore, currentRound } from '../../stores/federationStore';
 import { useRequestsStore } from '../../stores/requestsStore';
 import { statusBadge } from './Notice';
-import { Shield, BookOpen, Bell, Sliders } from 'lucide-react';
+import { Shield, BookOpen, Bell, Sliders, Menu } from 'lucide-react';
 
 export const TopNav = () => {
   const setActiveScreen = useUiStore((s) => s.setActiveScreen);
+  const mobileMenuOpen = useUiStore((s) => s.mobileMenuOpen);
+  const setMobileMenuOpen = useUiStore((s) => s.setMobileMenuOpen);
   const isAdmin = useAuthStore(selectRole) === 'admin';
   const jobs = useFederationStore((s) => s.jobs.data);
   const loadJobs = useFederationStore((s) => s.loadJobs);
@@ -33,8 +35,15 @@ export const TopNav = () => {
       padding: '0 16px',
       zIndex: 10
     }}>
-      {/* Left: current federation round (admin) or open training requests (researcher) */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px' }}>
+      {/* Left: mobile menu toggle + current federation round (admin) or open training requests (researcher) */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', minWidth: 0 }}>
+        <button
+          className="mobile-menu-btn"
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          aria-label="Toggle navigation menu"
+        >
+          <Menu size={16} />
+        </button>
         {isAdmin ? (
           round ? (
             <>
@@ -56,6 +65,7 @@ export const TopNav = () => {
       {/* Right Controls */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
         {/* Differential privacy is chosen per job; the badge reflects the jobs still running. */}
+        <div className="desktop-only-strip" style={{ display: 'flex', alignItems: 'center' }}>
         {dpJobs.length > 0 ? (
           <span className="badge badge-healthy" title={`DP-SGD is on for: ${dpJobs.map((j) => j.federation_job_id).join(', ')}. Updates from these jobs are noise-protected; other jobs' updates are not.`}>
             <Shield size={11} /> Differential privacy: on for {dpJobs.length} job{dpJobs.length === 1 ? '' : 's'}
@@ -65,6 +75,7 @@ export const TopNav = () => {
             <Shield size={11} /> Differential privacy: off
           </span>
         )}
+        </div>
 
         {/* Action Icons */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
