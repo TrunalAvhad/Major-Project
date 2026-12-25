@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import argparse
 import dataclasses
@@ -6,6 +7,7 @@ from enum import Enum
 import sqlite3
 
 from federation.storage import FederationStorage
+from federation.history_storage import FederationHistoryStorage
 from federation.jobs import JobManager
 from federation.rounds import RoundManager
 from federation.events import EventEmitter
@@ -26,7 +28,7 @@ class EnhancedJSONEncoder(json.JSONEncoder):
         return super().default(o)
 
 def get_all_jobs(storage):
-    with sqlite3.connect(storage.db_path) as conn:
+    with storage._connect() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM federation_jobs")
@@ -42,7 +44,7 @@ def get_all_jobs(storage):
         return jobs
 
 def get_job_rounds(storage, job_id):
-    with sqlite3.connect(storage.db_path) as conn:
+    with storage._connect() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM federation_rounds WHERE federation_job_id = ?", (job_id,))
@@ -68,7 +70,7 @@ def get_job_rounds(storage, job_id):
         return rounds
 
 def get_round_updates(storage, round_id):
-    with sqlite3.connect(storage.db_path) as conn:
+    with storage._connect() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM federation_updates WHERE round_id = ?", (round_id,))
@@ -91,7 +93,7 @@ def get_round_updates(storage, round_id):
         return updates
 
 def get_all_global_models(storage):
-    with sqlite3.connect(storage.db_path) as conn:
+    with storage._connect() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM global_model_versions")
@@ -127,7 +129,7 @@ def get_all_global_models(storage):
 
 
 def get_all_evaluations(storage):
-    with sqlite3.connect(storage.db_path) as conn:
+    with storage._connect() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM evaluation_records")
@@ -145,7 +147,7 @@ def get_all_evaluations(storage):
         return evals
 
 def get_hospital_updates(storage, hospital_id):
-    with sqlite3.connect(storage.db_path) as conn:
+    with storage._connect() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM federation_updates WHERE participant_id = ?", (hospital_id,))
@@ -308,7 +310,9 @@ def main():
             
         req = json.loads(input_data)
         action = req.get("action")
-        storage = FederationStorage()
+        db_path = req.get("db_path") or os.environ.get("FEDERATION_DB_PATH") or "federation_metadata.db"
+        artifacts_dir = req.get("artifacts_dir") or os.environ.get("FEDERATION_ARTIFACTS_DIR") or "federation_artifacts"
+        storage = FederationStorage(db_path=db_path, artifacts_dir=artifacts_dir)
         events = EventEmitter()
 
         if action == "get_architectures":
@@ -524,7 +528,7 @@ def main():
                 for r in rounds:
                     storage.delete_round(r["round_id"])
                 storage.delete_job(job_id)
-                import shutil, os
+                import shutil
                 job_dir = storage.get_job_artifact_dir(job_id)
                 if os.path.exists(job_dir):
                     shutil.rmtree(job_dir)
@@ -551,7 +555,7 @@ def main():
                 print(json.dumps({"success": True, "action_taken": "cancelled"}))
             else:
                 storage.delete_round(round_id)
-                import shutil, os
+                import shutil
                 # get_round_artifact_dir returns the updates dir, but we should just rm the round dir
                 round_dir = os.path.join(storage.artifacts_dir, "jobs", r.federation_job_id, "rounds", round_id)
                 if os.path.exists(round_dir):
@@ -577,6 +581,24 @@ def main():
                     print(json.dumps({"success": True, "authorized": False, "reason": "Round not found in this federation job."}))
                     return
             print(json.dumps({"success": True, "authorized": True}))
+
+        elif action == "round_history":
+            hs = FederationHistoryStorage(storage.db_path)
+            res = hs.list_round_history(req.get("filters") or {})
+            print(json.dumps({"success": True, **res}, cls=EnhancedJSONEncoder))
+
+        elif action == "round_detail":
+            hs = FederationHistoryStorage(storage.db_path)
+            detail = hs.get_round_detail(req["round_id"])
+            if not detail:
+                print(json.dumps({"success": False, "error": "Round not found."}))
+                return
+            print(json.dumps({"success": True, **detail}, cls=EnhancedJSONEncoder))
+
+        elif action == "sync_round_history":
+            hs = FederationHistoryStorage(storage.db_path)
+            res = hs.sync(round_id=req.get("round_id"))
+            print(json.dumps({"success": True, **res}, cls=EnhancedJSONEncoder))
 
         else:
             print(json.dumps({"success": False, "error": f"Unknown action: {action}"}))

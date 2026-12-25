@@ -19,6 +19,7 @@ const initial = {
   hospitalNames: {},                    // admin: hospital_id -> name for round participants
   flower: {},                           // hospital: job_id -> this machine's Flower connection status
   flowerIssues: {},                     // hospital: job_id -> why the app could not connect (dataset missing, ...)
+  roundHistory: emptyResource({ total_count: 0, rounds: [], hospital_names: {} }),
 };
 
 // ── Flower jobs on the hospital side ──
@@ -134,6 +135,9 @@ export const useFederationStore = create((set, get) => ({
     const jobs = unwrap(await federation.getJobs(), 'jobs') || [];
     return Promise.all(jobs.map(async (j) => unwrap(await federation.getJobDetails(j.federation_job_id), 'job')));
   }),
+
+  loadRoundHistory: (filters = {}) =>
+    loadResource(set, get, 'roundHistory', () => federation.getRoundHistory(filters)),
 
   loadTaskVocabulary: async () => {
     const user = authService.getCurrentUser();

@@ -2,6 +2,7 @@ import os
 import json
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from typing import List, Optional, Dict, Any
 from .models import (
     FederationJob, FederationParticipant, FederationRound,
@@ -17,8 +18,21 @@ class FederationStorage:
         os.makedirs(self.artifacts_dir, exist_ok=True)
         self._init_db()
 
+    @contextmanager
+    def _connect(self):
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def _init_db(self):
-        with sqlite3.connect(self.db_path) as conn:
+        conn = sqlite3.connect(self.db_path)
+        try:
             cursor = conn.cursor()
             
             cursor.execute('''
@@ -203,8 +217,12 @@ class FederationStorage:
             ''')
             
             conn.commit()
-            from federation.telemetry_storage import init_telemetry_tables
-            init_telemetry_tables(self.db_path)
+        finally:
+            conn.close()
+        from federation.telemetry_storage import init_telemetry_tables
+        init_telemetry_tables(self.db_path)
+        from federation.history_storage import init_history_tables
+        init_history_tables(self.db_path)
 
     def get_job_artifact_dir(self, job_id: str) -> str:
         d = os.path.join(self.artifacts_dir, "jobs", job_id)
@@ -223,7 +241,7 @@ class FederationStorage:
 
     # --- FederationJob ---
     def save_job(self, job: FederationJob):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('''
                 INSERT OR REPLACE INTO federation_jobs 
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -235,7 +253,7 @@ class FederationStorage:
             ))
 
     def get_job(self, job_id: str) -> Optional[FederationJob]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute('SELECT * FROM federation_jobs WHERE federation_job_id = ?', (job_id,))
             row = cursor.fetchone()
             if row:
@@ -248,7 +266,7 @@ class FederationStorage:
         return None
 
     def delete_job(self, job_id: str):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('DELETE FROM federation_jobs WHERE federation_job_id = ?', (job_id,))
 
     # --- FederationParticipant (join requests) ---
@@ -258,7 +276,7 @@ class FederationStorage:
 
     def save_participant(self, p: FederationParticipant):
         values = {**{c: getattr(p, c) for c in self._PARTICIPANT_COLUMNS}, "eligibility": json.dumps(p.eligibility)}
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(
                 f"INSERT OR REPLACE INTO federation_participants ({', '.join(self._PARTICIPANT_COLUMNS)}) "
                 f"VALUES ({', '.join('?' for _ in self._PARTICIPANT_COLUMNS)})",
@@ -272,13 +290,13 @@ class FederationStorage:
         return FederationParticipant(**data)
 
     def get_participant(self, participant_id: str) -> Optional[FederationParticipant]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute('SELECT * FROM federation_participants WHERE participant_id = ?', (participant_id,)).fetchone()
             return self._participant(row) if row else None
 
     def list_participants(self, job_id: str) -> List[FederationParticipant]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute('SELECT * FROM federation_participants WHERE federation_job_id = ? ORDER BY created_at',
                                 (job_id,)).fetchall()
@@ -286,12 +304,21 @@ class FederationStorage:
 
     # --- FederationRound ---
     def list_rounds_for_job(self, job_id: str) -> List[FederationRound]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             ids = [r[0] for r in conn.execute('SELECT round_id FROM federation_rounds WHERE federation_job_id = ?', (job_id,))]
         return [self.get_round(i) for i in ids]
 
+    def _sync_round_history(self, round_id: Optional[str] = None, global_model_id: Optional[str] = None):
+        if not round_id and not global_model_id:
+            return
+        try:
+            from federation.history_storage import sync_round_metrics
+            sync_round_metrics(self.db_path, round_id=round_id, global_model_id=global_model_id)
+        except Exception:
+            pass
+
     def save_round(self, r: FederationRound):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('''
                 INSERT OR REPLACE INTO federation_rounds 
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -303,9 +330,10 @@ class FederationStorage:
                 json.dumps(r.rejected_participants), json.dumps(r.quarantined_participants),
                 r.created_at, r.opened_at, r.closed_at, r.aggregation_started_at, r.aggregation_completed_at
             ))
+        self._sync_round_history(round_id=r.round_id)
 
     def get_round(self, round_id: str) -> Optional[FederationRound]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute('SELECT * FROM federation_rounds WHERE round_id = ?', (round_id,))
             row = cursor.fetchone()
             if row:
@@ -321,12 +349,12 @@ class FederationStorage:
         return None
 
     def delete_round(self, round_id: str):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('DELETE FROM federation_rounds WHERE round_id = ?', (round_id,))
             
     # --- FederationUpdate ---
     def save_update(self, u: FederationUpdate):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('''
                 INSERT OR REPLACE INTO federation_updates 
                 (update_id, federation_job_id, round_id, participant_id, model_id,
@@ -343,9 +371,10 @@ class FederationStorage:
                 getattr(u, "security_status", "ACCEPT"), getattr(u, "security_reason", ""),
                 json.dumps(getattr(u, "security_metrics", {}) or {})
             ))
+        self._sync_round_history(round_id=u.round_id)
 
     def get_update(self, update_id: str) -> Optional[FederationUpdate]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute('SELECT * FROM federation_updates WHERE update_id = ?', (update_id,))
             row = cursor.fetchone()
@@ -374,7 +403,7 @@ class FederationStorage:
 
     def list_updates_for_round(self, round_id: str, status: Optional[UpdateStatus] = None) -> List[FederationUpdate]:
         updates = []
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             if status:
                 cursor = conn.execute('SELECT * FROM federation_updates WHERE round_id = ? AND status = ?', (round_id, status.value))
@@ -406,7 +435,7 @@ class FederationStorage:
 
     # --- GlobalModelVersion ---
     def save_global_model(self, m: GlobalModelVersion):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('''
                 INSERT OR REPLACE INTO global_model_versions 
                 (global_model_id, task, task_type, architecture, version,
@@ -422,10 +451,11 @@ class FederationStorage:
                 json.dumps(m.source_update_ids), m.aggregation_method, json.dumps(m.aggregation_metadata),
                 json.dumps(m.class_mapping), m.schema_hash, m.status.value, m.created_at
             ))
+        self._sync_round_history(round_id=m.round_id)
 
             
     def get_global_model(self, global_model_id: str) -> Optional[GlobalModelVersion]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute('SELECT * FROM global_model_versions WHERE global_model_id = ?', (global_model_id,))
             row = cursor.fetchone()
@@ -448,13 +478,13 @@ class FederationStorage:
         return None
 
     def get_latest_global_model_version(self, task: str, architecture: str, schema_hash: str) -> int:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cursor = conn.execute('SELECT MAX(version) FROM global_model_versions WHERE task = ? AND architecture = ? AND schema_hash = ?', (task, architecture, schema_hash))
             row = cursor.fetchone()
             return row[0] if row and row[0] is not None else 0
 
     def get_main_global_model(self, task: str, architecture: str, schema_hash: str) -> Optional[GlobalModelVersion]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 'SELECT * FROM global_model_versions WHERE task = ? AND architecture = ? AND schema_hash = ? AND status = ?',
@@ -487,7 +517,7 @@ class FederationStorage:
     _EVALUATION_JSON = ("per_class_metrics", "confusion_matrix", "inference_configuration")
 
     def save_evaluation_record(self, record: EvaluationRecord):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(f'''
                 INSERT OR REPLACE INTO evaluation_records ({', '.join(self._EVALUATION_COLUMNS)})
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -498,6 +528,7 @@ class FederationStorage:
                 json.dumps(record.confusion_matrix), record.predictions_location, record.metrics_location,
                 json.dumps(record.inference_configuration), record.status, record.started_at, record.completed_at
             ))
+        self._sync_round_history(global_model_id=record.global_model_id)
 
     def _evaluation(self, row) -> EvaluationRecord:
         data = {c: row[c] for c in self._EVALUATION_COLUMNS}
@@ -506,20 +537,20 @@ class FederationStorage:
         return EvaluationRecord(**data)
 
     def get_evaluation_record(self, evaluation_id: str) -> Optional[EvaluationRecord]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute('SELECT * FROM evaluation_records WHERE evaluation_id = ?', (evaluation_id,)).fetchone()
             return self._evaluation(row) if row else None
 
     def get_latest_evaluation(self, global_model_id: str) -> Optional[EvaluationRecord]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute('SELECT * FROM evaluation_records WHERE global_model_id = ? ORDER BY completed_at DESC LIMIT 1',
                                (global_model_id,)).fetchone()
             return self._evaluation(row) if row else None
 
     def save_promotion_decision(self, pd: PromotionDecision):
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('''
                 INSERT OR REPLACE INTO promotion_decisions
                 (promotion_decision_id, candidate_global_model_id, previous_main_global_model_id, decision,
@@ -530,6 +561,7 @@ class FederationStorage:
                 pd.decision.value, pd.promotion_policy_version, pd.evaluation_record_id, pd.reason,
                 json.dumps(pd.metric_summary), pd.created_at
             ))
+        self._sync_round_history(global_model_id=pd.candidate_global_model_id)
 
     # --- Differential Privacy Ledger (Module 10) ---
     def record_dp_round(
@@ -545,7 +577,7 @@ class FederationStorage:
         cumulative_epsilon: float,
     ) -> str:
         entry_id = f"DPL-{uuid.uuid4().hex[:10].upper()}"
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute('''
                 INSERT INTO federation_dp_ledger
                 (entry_id, federation_job_id, round_id, participant_id,
@@ -557,10 +589,11 @@ class FederationStorage:
                 noise_multiplier, sample_rate, steps, delta,
                 round_epsilon, cumulative_epsilon, now_iso()
             ))
+        self._sync_round_history(round_id=round_id)
         return entry_id
 
     def get_dp_ledger(self, federation_job_id: str, participant_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             if participant_id:
                 cursor = conn.execute(

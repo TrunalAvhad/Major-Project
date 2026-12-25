@@ -65,3 +65,15 @@ export const decideParticipation = (jobId, hospitalId, decision, reason = '') =>
   request('POST', `/jobs/${encodeURIComponent(jobId)}/participants/${encodeURIComponent(hospitalId)}/decision`, { decision, reason });
 export const registerParticipant = (jobId, roundId) => request('POST', `/jobs/${encodeURIComponent(jobId)}/rounds/${encodeURIComponent(roundId)}/participate`);
 export const submitHandoff = (jobId, roundId, handoffDir) => request('POST', `/jobs/${encodeURIComponent(jobId)}/rounds/${encodeURIComponent(roundId)}/submit`, { handoff_dir: handoffDir });
+
+// ── Admin: Historical Round & Resource Metrics (Module 14 SQLite) ─
+export const getRoundHistory = (params = {}) => {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+  });
+  const qs = sp.toString();
+  return request('GET', `/history/rounds${qs ? `?${qs}` : ''}`);
+};
+export const getRoundHistoryDetail = (roundId) =>
+  request('GET', `/history/rounds/${encodeURIComponent(roundId)}`);

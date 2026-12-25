@@ -22,7 +22,9 @@ const {
   stopFlower,
   getFlowerStatus,
   reportFlower,
-  aggregateFlowerNow
+  aggregateFlowerNow,
+  getRoundHistory,
+  getRoundHistoryDetail
 } = require('../controllers/federationController');
 
 const { requireAuth } = require('../authentication/middleware/authMiddleware');
@@ -54,6 +56,8 @@ router.post('/jobs/:job_id/participants/:hospital_id/decision', requireRole(ROLE
 router.post('/jobs/:job_id/flower/start', requireRole(ROLES.ADMIN), startFlower);
 router.post('/jobs/:job_id/flower/stop', requireRole(ROLES.ADMIN), stopFlower);
 router.post('/jobs/:job_id/flower/aggregate-now', requireRole(ROLES.ADMIN), aggregateFlowerNow);
+router.get('/history/rounds', requireRole(ROLES.ADMIN), getRoundHistory);
+router.get('/history/rounds/:round_id', requireRole(ROLES.ADMIN), getRoundHistoryDetail);
 
 // Hospital Operator endpoints
 router.get('/hospital-status', requireRole(ROLES.HOSPITAL_OPERATOR), getHospitalStatus);

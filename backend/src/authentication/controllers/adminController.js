@@ -144,24 +144,56 @@ const getAllUsers = async (req, res) => {
 };
 
 /**
- * Audit trail, newest first. Filters: ?action=, ?user_id=, ?hospital_id=, ?limit= (default 200, max 1000).
+ * Audit trail, newest first.
+ * Filters: ?action=, ?action_category=, ?user_id=, ?hospital_id=, ?federation_job_id=, ?success=true|false, ?from=, ?to=, ?page=, ?limit=
  * Entries are written by AuditService, which strips passwords/tokens from metadata.
  */
 const getAuditLogs = async (req, res) => {
   try {
     const filter = {};
-    for (const key of ['action', 'user_id', 'hospital_id']) {
-      if (typeof req.query[key] === 'string' && req.query[key]) filter[key] = req.query[key];
+    for (const key of ['action', 'action_category', 'user_id', 'hospital_id', 'federation_job_id']) {
+      if (typeof req.query[key] === 'string' && req.query[key].trim()) {
+        filter[key] = req.query[key].trim();
+      }
     }
+    if (typeof req.query.success === 'string') {
+      if (req.query.success === 'true') filter.success = true;
+      else if (req.query.success === 'false') filter.success = false;
+    }
+    if (typeof req.query.from === 'string' || typeof req.query.to === 'string') {
+      const tsFilter = {};
+      if (typeof req.query.from === 'string' && req.query.from) {
+        const dFrom = new Date(req.query.from);
+        if (Number.isNaN(dFrom.getTime())) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid `from` date.' } });
+        }
+        tsFilter.$gte = dFrom;
+      }
+      if (typeof req.query.to === 'string' && req.query.to) {
+        const dTo = new Date(req.query.to);
+        if (Number.isNaN(dTo.getTime())) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid `to` date.' } });
+        }
+        tsFilter.$lte = dTo;
+      }
+      if (Object.keys(tsFilter).length > 0) filter.timestamp = tsFilter;
+    }
+
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const skip = (page - 1) * limit;
 
-    const logs = await AuditLog.find(filter)
-      .select('-_id -__v')
-      .sort({ timestamp: -1 })
-      .limit(limit)
-      .lean();
+    const [logs, total_count] = await Promise.all([
+      AuditLog.find(filter)
+        .select('-_id -__v')
+        .sort({ timestamp: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      AuditLog.countDocuments(filter),
+    ]);
 
-    res.status(200).json({ success: true, data: { logs } });
+    res.status(200).json({ success: true, data: { logs, total_count, page, limit } });
   } catch (error) {
     res.status(500).json({
       success: false,

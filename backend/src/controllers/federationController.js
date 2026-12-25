@@ -2,7 +2,47 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs/promises');
 const Hospital = require('../authentication/models/Hospital');
+const AuditService = require('../authentication/services/auditService');
 const { notifyHospitals } = require('../services/notificationService');
+
+const auditFederationAction = async (req, {
+  action,
+  resource_type,
+  resource_id,
+  federation_job_id = null,
+  round_id = null,
+  round_number = null,
+  hospital_id = null,
+  success = true,
+  error_message = null,
+  metadata = {},
+}) => {
+  const actor = req.user || {};
+  const actorMeta = {};
+  if (actor.email) actorMeta.actor_email = actor.email;
+  if (actor.name) actorMeta.actor_name = actor.name;
+  const auditRes = await AuditService.logEvent({
+    user_id: actor.user_id,
+    actor_role: actor.role || 'admin',
+    action,
+    action_category: 'FEDERATION',
+    resource_type,
+    resource_id,
+    federation_job_id: federation_job_id || undefined,
+    round_id: round_id || undefined,
+    round_number: round_number != null ? Number(round_number) : undefined,
+    hospital_id: hospital_id || undefined,
+    ip_address: req.ip,
+    user_agent: req.get ? req.get('User-Agent') : undefined,
+    success,
+    error_message: error_message || undefined,
+    metadata: { ...actorMeta, ...metadata },
+  });
+  if (auditRes && auditRes.logged === false) {
+    console.error(`[AUDIT WARNING] Failed to persist federation audit entry for ${action}:`, auditRes.error);
+  }
+  return auditRes;
+};
 
 const callPythonAdapter = (payload) => {
   return new Promise((resolve, reject) => {
@@ -123,8 +163,26 @@ exports.getJobDetails = async (req, res) => {
 exports.deleteJob = async (req, res) => {
   try {
     const result = await callPythonAdapter({ action: 'delete_job', job_id: req.params.job_id, admin_id: req.user.user_id });
+    const auditAction = result.action_taken === 'archived' ? 'FEDERATION_JOB_ARCHIVED' : 'FEDERATION_JOB_DELETED';
+    const auditRes = await auditFederationAction(req, {
+      action: auditAction,
+      resource_type: 'FederationJob',
+      resource_id: req.params.job_id,
+      federation_job_id: req.params.job_id,
+      success: true,
+      metadata: { action_taken: result.action_taken },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_JOB_DELETED',
+      resource_type: 'FederationJob',
+      resource_id: req.params.job_id,
+      federation_job_id: req.params.job_id,
+      success: false,
+      error_message: err.message,
+    });
     res.status(500).json({ success: false, error: err.message });
   }
 };
@@ -132,8 +190,33 @@ exports.deleteJob = async (req, res) => {
 exports.createJob = async (req, res) => {
   try {
     const result = await callPythonAdapter({ action: 'create_job', ...req.body });
+    const jobId = result.job?.federation_job_id || req.body?.job_id || null;
+    const auditRes = await auditFederationAction(req, {
+      action: 'FEDERATION_JOB_CREATED',
+      resource_type: 'FederationJob',
+      resource_id: jobId,
+      federation_job_id: jobId,
+      success: true,
+      metadata: {
+        task: req.body?.task,
+        architecture: req.body?.architecture,
+        strategy: req.body?.aggregation_configuration?.strategy || 'fedavg',
+        protocol: req.body?.aggregation_configuration?.protocol || 'manual',
+        minimum_participants: req.body?.minimum_participants,
+      },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_JOB_CREATED',
+      resource_type: 'FederationJob',
+      resource_id: req.body?.job_id || null,
+      federation_job_id: req.body?.job_id || null,
+      success: false,
+      error_message: err.message,
+      metadata: { task: req.body?.task, architecture: req.body?.architecture },
+    });
     res.status(500).json({ success: false, error: err.message });
   }
 };
@@ -150,8 +233,33 @@ exports.createRound = async (req, res) => {
   try {
     const result = await callPythonAdapter({ action: 'create_round', ...req.body });
     if (result.round) result.notified_hospitals = await notifyRoundOpen(result.round);
+    const rnd = result.round;
+    const auditRes = await auditFederationAction(req, {
+      action: 'FEDERATION_ROUND_STARTED',
+      resource_type: 'FederationRound',
+      resource_id: rnd?.round_id || req.body?.round_id,
+      federation_job_id: rnd?.federation_job_id || req.body?.job_id,
+      round_id: rnd?.round_id || req.body?.round_id,
+      round_number: rnd?.round_number ?? req.body?.round_number,
+      success: true,
+      metadata: {
+        base_model_source: result.base_model_source,
+        minimum_participants: rnd?.minimum_participants ?? req.body?.minimum_participants,
+      },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_ROUND_STARTED',
+      resource_type: 'FederationRound',
+      resource_id: req.body?.round_id || null,
+      federation_job_id: req.body?.job_id || null,
+      round_id: req.body?.round_id || null,
+      round_number: req.body?.round_number ?? null,
+      success: false,
+      error_message: err.message,
+    });
     res.status(500).json({ success: false, error: err.message });
   }
 };
@@ -172,8 +280,26 @@ exports.downloadBaseModel = async (req, res) => {
 exports.deleteRound = async (req, res) => {
   try {
     const result = await callPythonAdapter({ action: 'delete_round', round_id: req.params.round_id, admin_id: req.user.user_id });
+    const auditAction = result.action_taken === 'cancelled' ? 'FEDERATION_ROUND_CANCELLED' : 'FEDERATION_ROUND_DELETED';
+    const auditRes = await auditFederationAction(req, {
+      action: auditAction,
+      resource_type: 'FederationRound',
+      resource_id: req.params.round_id,
+      round_id: req.params.round_id,
+      success: true,
+      metadata: { action_taken: result.action_taken },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_ROUND_DELETED',
+      resource_type: 'FederationRound',
+      resource_id: req.params.round_id,
+      round_id: req.params.round_id,
+      success: false,
+      error_message: err.message,
+    });
     res.status(500).json({ success: false, error: err.message });
   }
 };
@@ -195,8 +321,9 @@ exports.requestParticipation = async (req, res) => {
 
 // Admin approves or rejects a hospital's join request; the hospital is notified.
 exports.decideParticipation = async (req, res) => {
+  const decision = String(req.body.decision || '').toUpperCase();
+  const auditAction = decision === 'APPROVED' ? 'FEDERATION_PARTICIPATION_APPROVED' : 'FEDERATION_PARTICIPATION_REJECTED';
   try {
-    const decision = String(req.body.decision || '').toUpperCase();
     const result = await callPythonAdapter({
       action: 'decide_participation',
       job_id: req.params.job_id,
@@ -215,8 +342,28 @@ exports.decideParticipation = async (req, res) => {
         : `Your request to join federation job ${req.params.job_id} was not approved.${req.body.reason ? ` Reason: ${req.body.reason}` : ''}`,
       job_id: req.params.job_id,
     });
+    const auditRes = await auditFederationAction(req, {
+      action: auditAction,
+      resource_type: 'FederationParticipant',
+      resource_id: `${req.params.job_id}:${req.params.hospital_id}`,
+      federation_job_id: req.params.job_id,
+      hospital_id: req.params.hospital_id,
+      success: true,
+      metadata: { decision, reason: req.body.reason || null },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: auditAction,
+      resource_type: 'FederationParticipant',
+      resource_id: `${req.params.job_id}:${req.params.hospital_id}`,
+      federation_job_id: req.params.job_id,
+      hospital_id: req.params.hospital_id,
+      success: false,
+      error_message: err.message,
+      metadata: { decision },
+    });
     res.status(400).json({ success: false, error: err.message });
   }
 };
@@ -270,8 +417,34 @@ exports.aggregateRound = async (req, res) => {
     });
     // The job's round plan may have opened the next round automatically.
     if (result.next_round) result.notified_next_round = await notifyRoundOpen(result.next_round);
+    const auditRes = await auditFederationAction(req, {
+      action: 'FEDERATION_ROUND_AGGREGATED',
+      resource_type: 'FederationRound',
+      resource_id: rnd?.round_id || req.body?.round_id,
+      federation_job_id: rnd?.federation_job_id || req.body?.job_id || null,
+      round_id: rnd?.round_id || req.body?.round_id || null,
+      round_number: rnd?.round_number ?? null,
+      success: true,
+      metadata: {
+        global_model_id: result.global_model?.global_model_id || null,
+        global_model_version: result.global_model?.version ?? null,
+        force_close: Boolean(req.body?.force_close),
+        next_round_id: result.next_round?.round_id || null,
+      },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_ROUND_AGGREGATED',
+      resource_type: 'FederationRound',
+      resource_id: req.body?.round_id || null,
+      federation_job_id: req.body?.job_id || null,
+      round_id: req.body?.round_id || null,
+      success: false,
+      error_message: err.message,
+      metadata: { force_close: Boolean(req.body?.force_close) },
+    });
     res.status(500).json({ success: false, error: err.message });
   }
 };
@@ -296,13 +469,40 @@ exports.listGlobalModels = async (req, res) => {
 exports.evaluateModel = async (req, res) => {
   const id = req.body?.global_model_id;
   if (evaluating.has(id)) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_MODEL_EVALUATED',
+      resource_type: 'GlobalModel',
+      resource_id: id,
+      success: false,
+      error_message: 'This model is already being evaluated.',
+    });
     return res.status(409).json({ success: false, error: 'This model is already being evaluated.' });
   }
   evaluating.set(id, Date.now());
   try {
     const result = await callPythonAdapter({ action: 'evaluate', ...req.body });
+    const auditRes = await auditFederationAction(req, {
+      action: 'FEDERATION_MODEL_EVALUATED',
+      resource_type: 'GlobalModel',
+      resource_id: id,
+      success: true,
+      metadata: {
+        evaluation_id: result.evaluation?.evaluation_id || null,
+        accuracy: result.evaluation?.accuracy ?? null,
+        f1: result.evaluation?.f1 ?? null,
+        sample_count: result.evaluation?.sample_count ?? null,
+      },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_MODEL_EVALUATED',
+      resource_type: 'GlobalModel',
+      resource_id: id,
+      success: false,
+      error_message: err.message,
+    });
     res.status(500).json({ success: false, error: err.message });
   } finally {
     evaluating.delete(id);
@@ -328,8 +528,32 @@ exports.getEvaluationProgress = async (req, res) => {
 exports.promoteModel = async (req, res) => {
   try {
     const result = await callPythonAdapter({ action: 'promote', ...req.body });
+    const decisionVal = result.decision?.decision || 'PROMOTED';
+    const auditAction = decisionVal === 'PROMOTED' ? 'FEDERATION_MODEL_PROMOTED' : 'FEDERATION_MODEL_PROMOTION_REJECTED';
+    const auditRes = await auditFederationAction(req, {
+      action: auditAction,
+      resource_type: 'GlobalModel',
+      resource_id: req.body?.global_model_id || null,
+      success: true,
+      metadata: {
+        decision: decisionVal,
+        promotion_decision_id: result.decision?.promotion_decision_id || null,
+        evaluation_record_id: req.body?.eval_record_id || null,
+        previous_main_global_model_id: result.decision?.previous_main_global_model_id || null,
+        reason: result.decision?.reason || null,
+      },
+    });
+    if (auditRes?.logged === false) result.audit_warning = `Audit persistence failed: ${auditRes.error}`;
     res.json(result);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_MODEL_PROMOTED',
+      resource_type: 'GlobalModel',
+      resource_id: req.body?.global_model_id || null,
+      success: false,
+      error_message: err.message,
+      metadata: { evaluation_record_id: req.body?.eval_record_id || null },
+    });
     res.status(500).json({ success: false, error: err.message });
   }
 };
@@ -366,18 +590,70 @@ exports.startFlower = async (req, res) => {
   try {
     const { jobs = [] } = await callPythonAdapter({ action: 'list_jobs' });
     const job = jobs.find((j) => j.federation_job_id === req.params.job_id);
-    if (!job) return res.status(404).json({ success: false, error: 'Job not found.' });
-    res.status(202).json({ success: true, ...(await flower.start(job)) });
+    if (!job) {
+      await auditFederationAction(req, {
+        action: 'FEDERATION_JOB_STARTED',
+        resource_type: 'FederationJob',
+        resource_id: req.params.job_id,
+        federation_job_id: req.params.job_id,
+        success: false,
+        error_message: 'Job not found.',
+      });
+      return res.status(404).json({ success: false, error: 'Job not found.' });
+    }
+    const started = await flower.start(job);
+    const auditRes = await auditFederationAction(req, {
+      action: 'FEDERATION_JOB_STARTED',
+      resource_type: 'FederationJob',
+      resource_id: req.params.job_id,
+      federation_job_id: req.params.job_id,
+      success: true,
+      metadata: { protocol: 'flower', port: started.port, task: job.task, architecture: job.architecture },
+    });
+    const payload = { success: true, ...started };
+    if (auditRes?.logged === false) payload.audit_warning = `Audit persistence failed: ${auditRes.error}`;
+    res.status(202).json(payload);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_JOB_STARTED',
+      resource_type: 'FederationJob',
+      resource_id: req.params.job_id,
+      federation_job_id: req.params.job_id,
+      success: false,
+      error_message: err.message,
+      metadata: { protocol: 'flower' },
+    });
     flowerError(res, err);
   }
 };
 
-exports.stopFlower = (req, res) => {
+exports.stopFlower = async (req, res) => {
   try {
     flower.stop(req.params.job_id);
-    res.json({ success: true, status: flower.status(req.params.job_id, req.user) });
+    const st = flower.status(req.params.job_id, req.user);
+    const auditRes = await auditFederationAction(req, {
+      action: 'FEDERATION_JOB_STOPPED',
+      resource_type: 'FederationJob',
+      resource_id: req.params.job_id,
+      federation_job_id: req.params.job_id,
+      round_id: st?.round_id || null,
+      round_number: st?.fl_round ?? null,
+      success: true,
+      metadata: { protocol: 'flower', flower_state: st?.state || 'stopped' },
+    });
+    const payload = { success: true, status: st };
+    if (auditRes?.logged === false) payload.audit_warning = `Audit persistence failed: ${auditRes.error}`;
+    res.json(payload);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_JOB_STOPPED',
+      resource_type: 'FederationJob',
+      resource_id: req.params.job_id,
+      federation_job_id: req.params.job_id,
+      success: false,
+      error_message: err.message,
+      metadata: { protocol: 'flower' },
+    });
     flowerError(res, err);
   }
 };
@@ -398,10 +674,96 @@ exports.reportFlower = (req, res) => {
   }
 };
 
-exports.aggregateFlowerNow = (req, res) => {
+exports.aggregateFlowerNow = async (req, res) => {
   try {
-    res.json({ success: true, ...flower.aggregateNow(req.params.job_id) });
+    const out = flower.aggregateNow(req.params.job_id);
+    const auditRes = await auditFederationAction(req, {
+      action: 'FEDERATION_ROUND_AGGREGATED',
+      resource_type: 'FederationRound',
+      resource_id: out?.round_id || req.params.job_id,
+      federation_job_id: req.params.job_id,
+      round_id: out?.round_id || null,
+      success: true,
+      metadata: { protocol: 'flower', sent_updates: out?.sent_updates ?? null },
+    });
+    const payload = { success: true, ...out };
+    if (auditRes?.logged === false) payload.audit_warning = `Audit persistence failed: ${auditRes.error}`;
+    res.json(payload);
   } catch (err) {
+    await auditFederationAction(req, {
+      action: 'FEDERATION_ROUND_AGGREGATED',
+      resource_type: 'FederationRound',
+      resource_id: req.params.job_id,
+      federation_job_id: req.params.job_id,
+      success: false,
+      error_message: err.message,
+      metadata: { protocol: 'flower' },
+    });
     flowerError(res, err);
   }
 };
+
+const HISTORY_ID_RE = /^[A-Za-z0-9_.:-]{1,120}$/;
+
+exports.getRoundHistory = async (req, res) => {
+  try {
+    const filters = {};
+    for (const key of ['federation_job_id', 'round_id', 'hospital_id', 'status']) {
+      if (typeof req.query[key] === 'string' && req.query[key].trim()) {
+        const val = req.query[key].trim();
+        if (!HISTORY_ID_RE.test(val)) {
+          return res.status(400).json({ success: false, error: `Invalid ${key} parameter.` });
+        }
+        filters[key] = val;
+      }
+    }
+    if (req.query.round_number !== undefined && req.query.round_number !== '') {
+      const rn = parseInt(req.query.round_number, 10);
+      if (!Number.isInteger(rn) || rn < 0) {
+        return res.status(400).json({ success: false, error: 'Invalid round_number parameter.' });
+      }
+      filters.round_number = rn;
+    }
+    if (typeof req.query.from === 'string' && req.query.from) {
+      const d = new Date(req.query.from);
+      if (Number.isNaN(d.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid from timestamp.' });
+      }
+      filters.from_ts = d.toISOString();
+    }
+    if (typeof req.query.to === 'string' && req.query.to) {
+      const d = new Date(req.query.to);
+      if (Number.isNaN(d.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid to timestamp.' });
+      }
+      filters.to_ts = d.toISOString();
+    }
+    filters.page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    filters.limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
+
+    const result = await callPythonAdapter({ action: 'round_history', filters });
+    const hospitals = await Hospital.find({}, 'hospital_id name').lean();
+    result.hospital_names = Object.fromEntries(hospitals.map((h) => [h.hospital_id, h.name]));
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+};
+
+exports.getRoundHistoryDetail = async (req, res) => {
+  try {
+    const roundId = req.params.round_id;
+    if (!HISTORY_ID_RE.test(roundId || '')) {
+      return res.status(400).json({ success: false, error: 'Invalid round_id parameter.' });
+    }
+    const result = await callPythonAdapter({ action: 'round_detail', round_id: roundId });
+    const hospitals = await Hospital.find({}, 'hospital_id name').lean();
+    result.hospital_names = Object.fromEntries(hospitals.map((h) => [h.hospital_id, h.name]));
+    res.json(result);
+  } catch (err) {
+    const status = /not found/i.test(err.message) ? 404 : 500;
+    res.status(status).json({ success: false, error: err.message });
+  }
+};
+
+exports._callPythonAdapter = callPythonAdapter;

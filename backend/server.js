@@ -75,12 +75,19 @@ const startServer = async () => {
     const protocol = isTls ? 'https' : 'http';
     console.log(`🚀 Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT} (${protocol.toUpperCase()})`);
     console.log(`📡 API Endpoints available at: ${protocol}://localhost:${PORT}/api/v1`);
-    // Sync historical resource statistics into SQLite idempotently on server startup
+    // Sync historical resource statistics & federation round metrics into SQLite idempotently on server startup
     const { importHistoricalTelemetry } = require('./src/services/telemetryService');
+    const { _callPythonAdapter } = require('./src/controllers/federationController');
     importHistoricalTelemetry()
       .then((res) => {
         if (res && (res.imported_samples > 0 || res.imported_summaries > 0)) {
           console.log(`[telemetry] Imported ${res.imported_samples} historical snapshot(s) and ${res.imported_summaries} resource summary row(s) into federation_metadata.db`);
+        }
+        return _callPythonAdapter({ action: 'sync_round_history' });
+      })
+      .then((syncRes) => {
+        if (syncRes && syncRes.synced > 0) {
+          console.log(`[history] Synchronized ${syncRes.synced} federation round metric record(s) in federation_metadata.db`);
         }
       })
       .catch((err) => {

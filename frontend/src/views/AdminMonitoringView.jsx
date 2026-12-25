@@ -4,6 +4,7 @@ import { useFederationStore, currentRound } from '../stores/federationStore';
 import { useTelemetryStore } from '../stores/telemetryStore';
 import { LiveHardwareTelemetryPanel } from '../components/telemetry/LiveHardwareTelemetryPanel';
 import { TelemetryHistoryPanel } from '../components/charts/TelemetryCharts';
+import { FederationRoundHistoryPanel } from '../components/federation/FederationRoundHistoryPanel';
 import { statusBadge } from '../components/common/Notice';
 
 /**
@@ -11,7 +12,7 @@ import { statusBadge } from '../components/common/Notice';
  * Responsive across desktop and mobile viewports.
  */
 export const AdminMonitoringView = () => {
-  const { jobs, loadJobs, hospitalNames } = useFederationStore();
+  const { jobs, loadJobs, hospitalNames, roundHistory, loadRoundHistory } = useFederationStore();
   const {
     live,
     history,
@@ -34,6 +35,10 @@ export const AdminMonitoringView = () => {
     loadHistory();
     loadSessions();
     loadInventory();
+    loadRoundHistory({
+      federation_job_id: filters.federation_job_id || undefined,
+      hospital_id: filters.hospital_ids?.length === 1 ? filters.hospital_ids[0] : undefined,
+    });
     startRealtime();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -71,6 +76,7 @@ export const AdminMonitoringView = () => {
     loadLive(null);
     loadHistory({ federation_job_id: jobId, round_id: '' });
     loadSessions({ federation_job_id: jobId, round_id: '' });
+    loadRoundHistory({ federation_job_id: jobId || undefined, round_id: undefined });
   };
 
   const handleRefreshAll = () => {
@@ -79,6 +85,7 @@ export const AdminMonitoringView = () => {
     loadHistory();
     loadSessions();
     loadInventory();
+    loadRoundHistory({ federation_job_id: selectedJobId || undefined });
   };
 
   const liveCount = filteredNodes.filter((n) => n.connection_state === 'LIVE').length;
@@ -230,9 +237,28 @@ export const AdminMonitoringView = () => {
         onRefresh={(patch) => {
           loadHistory(patch);
           loadSessions(patch);
+          const merged = { ...filters, ...(patch || {}) };
+          loadRoundHistory({
+            federation_job_id: merged.federation_job_id || undefined,
+            round_id: merged.round_id || undefined,
+            hospital_id: merged.hospital_ids?.length === 1 ? merged.hospital_ids[0] : undefined,
+          });
         }}
         availableHospitals={availableHospitals}
         availableJobs={jobList}
+      />
+
+      {/* Historical Federation Round & Resource Metrics (Module 14) */}
+      <FederationRoundHistoryPanel
+        historyResource={roundHistory}
+        filters={filters}
+        onRefresh={() =>
+          loadRoundHistory({
+            federation_job_id: filters.federation_job_id || undefined,
+            round_id: filters.round_id || undefined,
+            hospital_id: filters.hospital_ids?.length === 1 ? filters.hospital_ids[0] : undefined,
+          })
+        }
       />
 
       {/* Hardware Inventory */}

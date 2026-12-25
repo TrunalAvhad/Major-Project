@@ -1,4 +1,5 @@
 const { ROLES } = require('../authentication/permissions/roles');
+const AuditService = require('../authentication/services/auditService');
 const {
   getConfig,
   resolveTimeWindow,
@@ -292,8 +293,34 @@ const triggerHistoricalImport = async (req, res) => {
       });
     }
     const result = await importHistoricalTelemetry();
+    await AuditService.logEvent({
+      user_id: req.user.user_id,
+      actor_role: req.user.role,
+      action: 'TELEMETRY_HISTORY_IMPORTED',
+      action_category: 'TELEMETRY',
+      resource_type: 'TelemetryHistory',
+      ip_address: req.ip,
+      user_agent: req.get('User-Agent'),
+      success: true,
+      metadata: {
+        files_scanned: result.files_scanned,
+        imported_samples: result.imported_samples,
+        imported_summaries: result.imported_summaries,
+      },
+    });
     return res.status(200).json({ success: true, data: result });
   } catch (err) {
+    await AuditService.logEvent({
+      user_id: req.user?.user_id,
+      actor_role: req.user?.role,
+      action: 'TELEMETRY_HISTORY_IMPORTED',
+      action_category: 'TELEMETRY',
+      resource_type: 'TelemetryHistory',
+      ip_address: req.ip,
+      user_agent: req.get('User-Agent'),
+      success: false,
+      error_message: err.message,
+    });
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: err.message },

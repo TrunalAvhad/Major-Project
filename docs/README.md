@@ -70,7 +70,7 @@ Where they disagree with the module docs, the module docs and the code are curre
 | 11 | Secure communication (TLS) | In progress (see module11_readme.md) | Node.js HTTPS server (TLSv1.2+); WSS Socket.io; Flower gRPC over TLS with certificate verification and Rule 1 (no silent downgrade); hospital ML service backend verification with ML_BACKEND_CA and SAN error guidance; development CA generator scripts/make_dev_certs.py |
 | 12 | Byzantine/malicious update detection | Completed (see module12_readme.md) | L2 delta-norm check, L2 ratio check, cosine similarity check against recent global models, sample-count consistency check, all skipped checks explicitly recorded in metrics and shown in UI (updates still accepted to prevent deadlocks; not fail-closed); trainable-weights-only norms; configurable per-job thresholds (m12_max_l2_norm, m12_max_l2_ratio, m12_min_cosine_similarity); `federation/security_hooks.py`, `federation/intake.py` |
 | 13 | Monitoring & telemetry | Implemented (see [module13_readme.md](module13_readme.md)) | Live per-hospital CPU/RAM/GPU/VRAM/disk telemetry over HTTPS/Socket.io (`TelemetryPublisher` + Module 8 `ResourceMonitor`), SQLite persistent historical telemetry in `federation_metadata.db` (`telemetry_samples`, `telemetry_hardware_inventory`, `telemetry_training_sessions`) stored indefinitely with downsampled charts & filters, and mobile-responsive monitoring views across Admin/Researcher/Hospital roles |
-| 14 | Database, audit, model storage | Partial | MongoDB (users, hospitals, requests, audit, notifications), SQLite for Modules 9, 10, 12, model files on disk. Admin federation actions are not audited |
+| 14 | Database, audit, model storage | Implemented (see [module14_readme.md](module14_readme.md)) | MongoDB (users, hospitals, requests, notifications, federated Admin action audit logs with category/job/hospital filters), SQLite (`federation_metadata.db` for Modules 9, 10, 12, 13, and M14 `schema_migrations` + `federation_round_metrics` persistent round/resource history), and model files on disk |
 | 15 | Model versioning | Partial | Local versions (Module 6) and global model versions/promotion (Module 9). No hospital download of the promoted model, rollback or export |
 | 16 | Local inference | Implemented | Prediction on a new local image with a chosen local model version. Promoted global models cannot be used here yet |
 | 17 | Mobile app | Not implemented | |
@@ -361,7 +361,7 @@ checks open; [module11_readme.md](module11_readme.md)). Details: [module9_readme
 - Oversampling and undersampling only record ratios, and class weighting is not offered in the app. See
   [module5_readme.md](module5_readme.md) and [module7_readme.md](module7_readme.md).
 - Hospitals cannot download a promoted global model for local inference yet (Modules 15 and 16).
-- Researchers cannot see federation jobs or global models, and Admin federation actions are not audited.
+- Researchers cannot see federation jobs or global models yet.
 - Several admin/researcher screens are mock (marked with a banner).
 
 ---
